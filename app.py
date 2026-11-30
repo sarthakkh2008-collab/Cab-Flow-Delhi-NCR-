@@ -812,32 +812,14 @@ animateParticles();
 let API_BASE = 'http://127.0.0.1:8000';
 
 function checkApiHealth() {{
+    // The Streamlit Cloud version uses embedded dataset/model calculations.
+    // A separate localhost API is optional and is not available to visitors.
     const dot = document.getElementById('api-status-dot');
     const txt = document.getElementById('api-status-text');
-    fetch(API_BASE + '/api/health')
-        .then(r => r.json())
-        .then(d => {{
-            if (d && d.status === 'healthy') {{
-                dot.style.background = '#10B981'; dot.style.boxShadow = '0 0 10px #10B981';
-                txt.innerText = 'Connected — Ready to use'; txt.style.color = '#10B981';
-            }}
-        }})
-        .catch(() => {{
-            const alt = API_BASE.includes('localhost') ? 'http://127.0.0.1:8000' : 'http://localhost:8000';
-            fetch(alt + '/api/health').then(r => r.json()).then(d => {{
-                if (d && d.status === 'healthy') {{
-                    API_BASE = alt;
-                    dot.style.background = '#10B981'; dot.style.boxShadow = '0 0 10px #10B981';
-                    txt.innerText = 'Connected — Ready to use'; txt.style.color = '#10B981';
-                }}
-            }}).catch(() => {{
-                dot.style.background = '#EF4444'; dot.style.boxShadow = '0 0 10px #EF4444';
-                txt.innerText = 'Not connected. Please restart the app.'; txt.style.color = '#EF4444';
-            }});
-        }});
+    dot.style.background = '#10B981'; dot.style.boxShadow = '0 0 10px #10B981';
+    txt.innerText = 'Online — built-in project data'; txt.style.color = '#10B981';
 }}
 checkApiHealth();
-setInterval(checkApiHealth, 12000);
 
 // ===== NCR LOCATIONS =====
 const ncrSectors = {NCR_JSON};
@@ -1159,41 +1141,17 @@ function cancelDriverTrip() {{
 // ===== DEMAND RADAR =====
 function refreshDriverDemand() {{
     const container = document.getElementById('driver-hotspots-container');
-    container.innerHTML = '<div style="color:{text_sub};padding:14px;">Loading dataset-based forecast...</div>';
-    fetch(API_BASE + '/api/driver/demand-map')
-        .then(r => r.json())
-        .then(data => {{
-            if (data && data.zones) {{
-                container.innerHTML = '';
-                data.zones.forEach(z => {{
-                    const bc = z.status === 'high' ? 'badge-high' : z.status === 'moderate' ? 'badge-mod' : 'badge-low';
-                    const card = document.createElement('div');
-                    card.className = 'hotspot-card ' + z.status;
-                    card.innerHTML = `
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:9px;">
-                            <div style="font-weight:800;font-size:1.0rem;">${{z.zone}}</div>
-                            <span class="${{bc}}">${{z.status.toUpperCase()}} DEMAND</span>
-                        </div>
-                        <div style="font-size:0.84rem;color:{text_sub};margin-bottom:12px;">${{z.hotspot_advice}}</div>
-                        <div style="display:flex;justify-content:space-between;padding-top:9px;border-top:1px solid {border_hex};font-size:0.83rem;">
-                            <div>Forecast next hour: <strong style="color:#38BDF8;">${{z.forecast_pickups_next_hour}}</strong></div>
-                            <div>Historical avg/hr: <strong style="color:#10B981;">${{z.historical_avg_pickups_per_hour}}</strong></div>
-                        </div>
-                    `;
-                    container.appendChild(card);
-                }});
-            }}
-        }})
-        .catch(() => {{
-            const zones = CABFLOW_ANALYTICS.driver_zones || [];
-            container.innerHTML = '';
-            if (!zones.length) {{ container.innerHTML = '<div style="color:#EF4444;padding:14px;">Forecast data unavailable. Start the API or check the model files.</div>'; return; }}
-            zones.forEach(z => {{
-                const card=document.createElement('div'); card.className='hotspot-card moderate';
-                card.innerHTML=`<div style="font-weight:800;margin-bottom:8px;">${{z.zone}}</div><div style="font-size:.82rem;color:{text_sub};margin-bottom:10px;">${{z.hotspot_advice}}</div><div style="display:flex;justify-content:space-between;font-size:.82rem;border-top:1px solid {border_hex};padding-top:8px;"><div>Forecast next hour: <strong style="color:#38BDF8;">${{z.forecast_pickups_next_hour}}</strong></div><div>Historical avg/hr: <strong style="color:#10B981;">${{z.historical_avg_pickups_per_hour}}</strong></div></div>`;
-                container.appendChild(card);
-            }});
-        }});
+    const zones = CABFLOW_ANALYTICS.driver_zones || [];
+    container.innerHTML = '';
+    if (!zones.length) {{
+        container.innerHTML = '<div style="color:#EF4444;padding:14px;">Forecast data unavailable. Check bundled dataset/model files.</div>';
+        return;
+    }}
+    zones.forEach(z => {{
+        const card = document.createElement('div'); card.className = 'hotspot-card moderate';
+        card.innerHTML = `<div style="font-weight:800;margin-bottom:8px;">${{z.zone}}</div><div style="font-size:.82rem;color:{text_sub};margin-bottom:10px;">${{z.hotspot_advice}}</div><div style="display:flex;justify-content:space-between;font-size:.82rem;border-top:1px solid {border_hex};padding-top:8px;"><div>Forecast next hour: <strong style="color:#38BDF8;">${{z.forecast_pickups_next_hour}}</strong></div><div>Historical avg/hr: <strong style="color:#10B981;">${{z.historical_avg_pickups_per_hour}}</strong></div></div>`;
+        container.appendChild(card);
+    }});
 }}
 
 // ===== HOUR PLAN FOR DRIVERS =====
@@ -1273,7 +1231,9 @@ function renderAnalyticsData(d, forecastData) {{
   let f=(forecastData&&forecastData.forecast)||d.forecast||[];let hist=(forecastData&&forecastData.history)||d.history||[];let labels=hist.map(x=>new Date(x.timestamp).getHours().toString()).concat(f.map(x=>new Date(x.timestamp).getHours().toString()));let actual=hist.map(x=>x.actual_demand).concat(new Array(f.length).fill(null));let predicted=new Array(hist.length).fill(null).concat(f.map(x=>x.predicted_demand));drawLineChart('an-demand-chart',labels,[{{values:actual,color:'#94A3B8'}},{{values:predicted,color:'#38BDF8'}}]);document.getElementById('an-demand-note').innerText=d.note||'Pattern-based estimate, not live demand.';
 }}
 function refreshAnalytics() {{
- fetch(API_BASE+'/api/analytics/summary').then(r=>r.json()).then(d=>fetch(API_BASE+'/api/dahrbn/forecast?hours=24&zone=ALL_PICKUP_LOCATIONS').then(r=>r.json()).then(f=>renderAnalyticsData(d,f))).catch(()=>renderAnalyticsData(CABFLOW_ANALYTICS,null)).catch(()=>renderAnalyticsData(CABFLOW_ANALYTICS,null));
+ // Use the data packaged with the Streamlit app so the analytics dashboard
+ // works in the cloud even when the optional localhost API is not running.
+ renderAnalyticsData(CABFLOW_ANALYTICS, null);
 }}
 // ===== TOAST =====
 function showToast(msg) {{
