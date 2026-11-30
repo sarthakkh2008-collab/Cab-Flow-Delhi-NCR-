@@ -89,58 +89,53 @@ card_shadow = "rgba(0,0,0,0.3)" if is_dark else "rgba(0,0,0,0.05)"
 particle_fill   = "rgba(56,189,248,0.22)"   if is_dark else "rgba(37,99,235,0.1)"
 particle_stroke = "rgba(38,52,78,0.2)"      if is_dark else "rgba(203,213,225,0.5)"
 
-# Cloud-safe dashboard data: the core UI must work even if optional model files are absent.
-_project_dir = os.path.dirname(os.path.abspath(__file__))
-_dataset = None
-_analytics_data = {
-    'dataset_bookings': 0, 'pickup_locations': 0, 'peak_hour': None, 'mean_booking_value': 0,
-    'top_locations': [], 'monthly_trends': [], 'fare_model_metrics': [],
-    'arimax_demand_metrics': [], 'dahrbn_global_metrics': {}, 'dahrbn_zone_metrics': {},
-    'dahrbn_weights': [], 'history': [], 'forecast': [], 'driver_zones': [],
-    'note': 'Historical dataset/model files are not bundled. These hotspot estimates are illustrative, not live.'
-}
+# Embedded analytics fallback makes the dashboard usable on Streamlit Cloud where
+# the separate local REST API is not exposed to the browser.
 try:
-    csv_path = os.path.join(_project_dir, 'cleaned_cab_data.csv')
-    if os.path.exists(csv_path):
-        _dataset = pd.read_csv(csv_path)
-        if 'Pickup Location' in _dataset.columns:
-            _top = _dataset['Pickup Location'].value_counts().head(12)
-            _analytics_data['top_locations'] = [{'name':str(k),'bookings':int(v)} for k,v in _top.items()]
-            _analytics_data['pickup_locations'] = int(_dataset['Pickup Location'].nunique())
-            _analytics_data['dataset_bookings'] = int(len(_dataset))
-        if 'Booking Value' in _dataset.columns:
-            _analytics_data['mean_booking_value'] = round(float(pd.to_numeric(_dataset['Booking Value'],errors='coerce').mean()),2)
-        if 'Date' in _dataset.columns:
-            _monthly = pd.to_datetime(_dataset['Date'],errors='coerce').dt.to_period('M').value_counts().sort_index()
-            _analytics_data['monthly_trends'] = [{'month':str(k),'bookings':int(v)} for k,v in _monthly.items()]
-        if 'hour' in _dataset.columns:
-            _analytics_data['peak_hour'] = int(pd.to_numeric(_dataset['hour'],errors='coerce').dropna().value_counts().idxmax())
-        # Build a historical per-zone estimate from the dataset without depending on model artifacts.
-        if 'Pickup Location' in _dataset.columns and 'hour' in _dataset.columns:
-            h = pd.to_numeric(_dataset['hour'],errors='coerce')
-            target_hour = (datetime.now().hour + 1) % 24
-            matching = _dataset[h == target_hour]
-            counts = matching['Pickup Location'].value_counts().head(12)
-            if counts.empty: counts = _dataset['Pickup Location'].value_counts().head(12)
-            _analytics_data['driver_zones'] = [{'zone':str(zone),'status':'moderate',
-                'forecast_pickups_next_hour':int(count),
-                'historical_avg_pickups_per_hour':round(float(_dataset['Pickup Location'].value_counts().get(zone,0))/max(1,len(_dataset))/24,2),
-                'hotspot_advice':'Historical pickup counts for this hour; not live rider locations.'} for zone,count in counts.items()]
-except Exception as _data_error:
-    _analytics_data['note'] = 'Dataset loading issue: ' + str(_data_error)
-# Optional metrics files: read individually so one missing file never disables both dashboards.
-for _file, _key in [('outputs/fare_model_comparison.csv','fare_model_metrics'),('outputs/arimax_demand_metrics.csv','arimax_demand_metrics')]:
-    try:
-        _p = os.path.join(_project_dir,_file)
-        if os.path.exists(_p): _analytics_data[_key] = pd.read_csv(_p).to_dict(orient='records')
-    except Exception: pass
-# Always provide a helpful driver panel when project data files are absent.
-if not _analytics_data['driver_zones']:
-    _sample_zones = ['IGI Airport / Aerocity','Connaught Place','Cyber City, Gurugram','New Delhi Railway Station',
-                     'Noida Sector 18','Nehru Place','Anand Vihar ISBT','Saket']
-    _analytics_data['driver_zones'] = [{'zone':z,'status':'moderate','forecast_pickups_next_hour':'—',
-        'historical_avg_pickups_per_hour':'—','hotspot_advice':'Popular transport/business area. No dataset forecast available; estimate only.'}
-        for z in _sample_zones]
+    _project_dir = os.path.dirname(os.path.abspath(__file__))
+    import sys
+    if _project_dir not in sys.path: sys.path.insert(0, _project_dir)
+    _dataset = pd.read_csv(os.path.join(_project_dir, 'cleaned_cab_data.csv'), usecols=['Date','Time','Pickup Location','Booking Value','hour'])
+    _fare_metrics = pd.read_csv(os.path.join(_project_dir, 'outputs', 'fare_model_comparison.csv')).to_dict(orient='records')
+    _arimax_metrics = pd.read_csv(os.path.join(_project_dir, 'outputs', 'arimax_demand_metrics.csv')).to_dict(orient='records')
+    _zone_metrics = pd.read_csv(os.path.join(_project_dir, 'models', 'dahrbn_metrics.csv')).set_index('metric')['DA-HRBN'].to_dict()
+    _global_history = pd.read_csv(os.path.join(_project_dir, 'models', 'global_hourly_history.csv'), parse_dates=['timestamp'])
+    _zone_history = pd.read_csv(os.path.join(_project_dir, 'models', 'dahrbn_history.csv'), parse_dates=['timestamp'])
+    from dahrbn_numpy import load_ensemble, forecast_many
+    _ensemble = load_ensemble(os.path.join(_project_dir, 'models', 'dahrbn_global_ensemble.npz'))
+    _now = datetime.now().replace(minute=0, second=0, microsecond=0)
+    _counts = _global_history['hourly_bookings'].tail(_ensemble['seq_len']).astype(float).tolist()
+    _times = [_now-timedelta(hours=_ensemble['seq_len']-1-i) for i in range(_ensemble['seq_len'])]
+    _forecast = forecast_many(_ensemble, _counts, _times, 24)
+    _history = _global_history.tail(24).to_dict(orient='records')
+    _history = [{'timestamp':pd.to_datetime(r['timestamp']).isoformat(),'actual_demand':int(r['hourly_bookings'])} for r in _history]
+    _top = _dataset['Pickup Location'].value_counts().head(10)
+    _monthly = pd.to_datetime(_dataset['Date'],errors='coerce').dt.to_period('M').value_counts().sort_index()
+    _zone_history['dow_hour'] = _zone_history['timestamp'].dt.dayofweek*24+_zone_history['timestamp'].dt.hour
+    _share_key = (_now+timedelta(hours=1)).weekday()*24+(_now+timedelta(hours=1)).hour
+    _share_rows = _zone_history[_zone_history['dow_hour']==_share_key]
+    if _share_rows.empty: _share_rows = _zone_history[_zone_history['timestamp'].dt.hour==(_now+timedelta(hours=1)).hour]
+    _zone_shares = _share_rows.groupby('Pickup Location')['demand'].sum()
+    if float(_zone_shares.sum())<=0: _zone_shares=_zone_history.groupby('Pickup Location')['demand'].sum()
+    _zone_shares=_zone_shares/_zone_shares.sum()
+    _driver_zones=[]
+    _total_next=float(_forecast[0]['predicted_demand']) if _forecast else 0.0
+    for _zone,_share in _zone_shares.sort_values(ascending=False).head(12).items():
+        _rows=_zone_history[_zone_history['Pickup Location']==_zone]
+        _driver_zones.append({'zone':str(_zone),'status':'moderate','forecast_pickups_next_hour':round(_total_next*float(_share),2),
+            'historical_avg_pickups_per_hour':round(float(_rows['demand'].sum())/(365*24),3),
+            'hotspot_advice':'Historical weekday/hour share applied to the DA-HRBN system forecast. Not live dispatch.'})
+    _analytics_data={'dataset_bookings':int(len(_dataset)),'pickup_locations':int(_dataset['Pickup Location'].nunique()),
+        'peak_hour':int(_dataset['hour'].value_counts().idxmax()),'mean_booking_value':round(float(_dataset['Booking Value'].mean()),2),
+        'top_locations':[{'name':str(k),'bookings':int(v)} for k,v in _top.items()],
+        'monthly_trends':[{'month':str(k),'bookings':int(v)} for k,v in _monthly.items()],
+        'fare_model_metrics':_fare_metrics,'arimax_demand_metrics':_arimax_metrics,'dahrbn_global_metrics':_ensemble['metadata'].get('validation_metrics',{}),
+        'dahrbn_zone_metrics':_zone_metrics,'dahrbn_weights':_ensemble['weights'].tolist(),
+        'history':_history,'forecast':_forecast,'driver_zones':_driver_zones,
+        'note':'Pattern-based estimate from the supplied 2024 booking dataset; not live demand.'}
+except Exception as _analytics_error:
+    _analytics_data={'error':str(_analytics_error),'dataset_bookings':93000,'pickup_locations':176,'top_locations':[],
+        'fare_model_metrics':[],'arimax_demand_metrics':[],'dahrbn_global_metrics':{},'dahrbn_zone_metrics':{},'dahrbn_weights':[],'history':[],'forecast':[],'driver_zones':[]}
 ANALYTICS_JSON = json.dumps(_analytics_data, ensure_ascii=False)
 
 NCR_JSON = json.dumps(NCR_LOCATIONS)
@@ -1153,7 +1148,7 @@ function refreshDriverDemand() {{
     const zones = CABFLOW_ANALYTICS.driver_zones || [];
     container.innerHTML = '';
     if (!zones.length) {{
-        container.innerHTML = '<div style="color:#EF4444;padding:14px;">Historical demand data unavailable; showing area guidance instead.</div>';
+        container.innerHTML = '<div style="color:#EF4444;padding:14px;">Forecast data unavailable. Check bundled dataset/model files.</div>';
         return;
     }}
     zones.forEach(z => {{

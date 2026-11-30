@@ -1,0 +1,13 @@
+CAB FLOW ANALYTICS FIX
+
+This package includes the latest app.py plus the data/model files that Analytics requires.
+
+For Streamlit Cloud/GitHub, extract this ZIP into the project repository, replacing app.py and adding the included files/folders. Keep the repository structure as shown. Then commit/push and wait for Streamlit Cloud to redeploy.
+
+Analytics now has bundled sources for:
+- Global hourly demand history + ensemble model
+- DA-HRBN validation metrics and adaptive weights
+- Fare-model comparison metrics
+- Dataset used for pickup/monthly charts
+
+These are historical estimates/validation outputs, not live ride demand.
